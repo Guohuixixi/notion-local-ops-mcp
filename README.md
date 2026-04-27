@@ -201,8 +201,8 @@ What you should expect:
 - the script installs missing Python dependencies automatically
 - the script starts the local MCP server on `http://127.0.0.1:8766/mcp` through a rolling-reload supervisor
 - the script prints a `./scripts/dev-tunnel.sh reload` command so you can restart the local server without dropping the tunnel
-- the script prefers `cloudflared.local.yml` for a named tunnel
-- otherwise it falls back to a `cloudflared` quick tunnel and prints a public HTTPS URL
+- the script opens an `ngrok` public HTTPS tunnel to your local server
+- if `NOTION_LOCAL_OPS_NGROK_DOMAIN` is set, the script uses that reserved `ngrok` domain
 
 Use the printed tunnel URL with `/mcp` appended in Notion, and use `NOTION_LOCAL_OPS_AUTH_TOKEN` as the Bearer token.
 
@@ -266,13 +266,12 @@ What it does:
 - loads `.env` from the repo root if present
 - starts `notion-local-ops-mcp` behind a rolling-reload supervisor
 - keeps the public tunnel stable while `./scripts/dev-tunnel.sh reload` swaps in a fresh server process
-- prefers `cloudflared.local.yml` or `cloudflared.local.yaml` if present
-- otherwise opens a `cloudflared` quick tunnel to your local server
+- opens an `ngrok` public HTTPS tunnel to your local server
+- uses `NOTION_LOCAL_OPS_NGROK_DOMAIN` when you want a reserved `ngrok` domain
 
 Notes:
 
 - `.env` is gitignored, so your local token and workspace path stay out of git
-- `cloudflared.local.yml` is gitignored, so your local named tunnel config stays out of git
 - if `NOTION_LOCAL_OPS_WORKSPACE_ROOT` is unset, the script defaults it to the repo root
 - if `NOTION_LOCAL_OPS_AUTH_TOKEN` is unset, the script exits with an error instead of guessing
 - `./scripts/dev-tunnel.sh reload` sends `SIGHUP` to the supervisor and rolls the server process without dropping the public `/mcp` endpoint
@@ -286,7 +285,7 @@ Once `./scripts/dev-tunnel.sh` is already running in one terminal or tmux pane, 
 ./scripts/dev-tunnel.sh reload
 ```
 
-This keeps `cloudflared` attached to the same local port while the supervisor starts a fresh MCP server process, waits for readiness, and then drains the old one. It is the recommended way to pick up code changes without causing transient 502 responses to Notion.
+This keeps `ngrok` attached to the same local port while the supervisor starts a fresh MCP server process, waits for readiness, and then drains the old one. It is the recommended way to pick up code changes without causing transient 502 responses to Notion.
 
 ### Persistent macOS launchd install
 
@@ -318,30 +317,27 @@ Update workflow:
 - dependency / `.venv` / env changes: `./scripts/launchd-restart.sh mcp`
 - tunnel config changes: `./scripts/launchd-restart.sh cloudflared`
 
-### Expose With cloudflared
+### Expose With ngrok
 
-#### Quick tunnel
-
-```bash
-cloudflared tunnel --url http://127.0.0.1:8766
-```
-
-Use the generated HTTPS URL with `/mcp`.
-
-#### Named tunnel
-
-Copy [`cloudflared-example.yml`](./cloudflared-example.yml) to `cloudflared.local.yml`, fill in your real values, then run:
+Install and authenticate `ngrok`, then run:
 
 ```bash
-cp cloudflared-example.yml cloudflared.local.yml
 ./scripts/dev-tunnel.sh
 ```
 
-Or run cloudflared manually:
+Or run ngrok manually:
 
 ```bash
-cloudflared tunnel --config ./cloudflared-example.yml run <your-tunnel-name>
+ngrok http http://127.0.0.1:8766
 ```
+
+If you have a reserved domain, set it in `.env`:
+
+```bash
+NOTION_LOCAL_OPS_NGROK_DOMAIN=your-reserved-domain.ngrok.app
+```
+
+Use the generated HTTPS URL with `/mcp`.
 
 ## Environment Variables
 
@@ -357,8 +353,8 @@ cloudflared tunnel --config ./cloudflared-example.yml run <your-tunnel-name>
 | `NOTION_LOCAL_OPS_OAUTH_LOGIN_TOKEN` | no | falls back to `AUTH_TOKEN` |
 | `NOTION_LOCAL_OPS_OAUTH_SCOPES` | no | `local-ops` |
 | `NOTION_LOCAL_OPS_OAUTH_TOKEN_TTL_SECONDS` | no | `86400` |
-| `NOTION_LOCAL_OPS_CLOUDFLARED_CONFIG` | no | empty |
-| `NOTION_LOCAL_OPS_TUNNEL_NAME` | no | empty |
+| `NOTION_LOCAL_OPS_NGROK_COMMAND` | no | `ngrok` |
+| `NOTION_LOCAL_OPS_NGROK_DOMAIN` | no | empty |
 | `NOTION_LOCAL_OPS_CODEX_COMMAND` | no | `codex` |
 | `NOTION_LOCAL_OPS_CLAUDE_COMMAND` | no | `claude` |
 | `NOTION_LOCAL_OPS_COMMAND_TIMEOUT` | no | `120` |
