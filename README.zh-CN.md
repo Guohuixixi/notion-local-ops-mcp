@@ -155,8 +155,8 @@ NOTION_LOCAL_OPS_AUTH_TOKEN="replace-me"
 - 自动安装缺失的 Python 依赖
 - 本地 MCP 服务通过一个平滑重载 supervisor 启动在 `http://127.0.0.1:8766/mcp`
 - 脚本会打印 `./scripts/dev-tunnel.sh reload`，用于不掉 tunnel 地重载本地服务
-- 优先使用 `cloudflared.local.yml` 命名 tunnel
-- 否则回退到 `cloudflared` quick tunnel，并打印公网 HTTPS 地址
+- 脚本会通过 `ngrok` 把本地服务暴露成公网 HTTPS 地址
+- 如果设置了 `NOTION_LOCAL_OPS_NGROK_DOMAIN`，会优先使用这个保留域名
 
 在 Notion 里配置时，使用这个输出地址并在后面补上 `/mcp`，同时使用 `NOTION_LOCAL_OPS_AUTH_TOKEN` 作为 Bearer token。
 
@@ -220,13 +220,12 @@ http://127.0.0.1:8766/mcp
 - 如果存在 `.env`，自动从仓库根目录加载
 - 在平滑重载 supervisor 后面启动 `notion-local-ops-mcp`
 - 通过 `./scripts/dev-tunnel.sh reload` 先拉起新进程、再排空旧进程，尽量避免 tunnel 短暂 502
-- 如果存在 `cloudflared.local.yml` 或 `cloudflared.local.yaml`，优先使用它
-- 否则自动打开一个 `cloudflared` quick tunnel
+- 自动打开一个 `ngrok` 公网 HTTPS tunnel
+- 如果设置了 `NOTION_LOCAL_OPS_NGROK_DOMAIN`，就使用这个保留域名
 
 注意：
 
 - `.env` 已加入 gitignore，所以本地 token 和 workspace 路径不会进 git
-- `cloudflared.local.yml` 已加入 gitignore，所以你的本地 tunnel 配置也不会进 git
 - 如果 `NOTION_LOCAL_OPS_WORKSPACE_ROOT` 未设置，脚本会默认使用仓库根目录
 - 如果 `NOTION_LOCAL_OPS_AUTH_TOKEN` 未设置，脚本会直接报错退出，而不是猜测
 - `./scripts/dev-tunnel.sh reload` 会向 supervisor 发送 `SIGHUP`，在不丢公网 `/mcp` 入口的情况下滚动替换本地服务进程
@@ -240,7 +239,7 @@ http://127.0.0.1:8766/mcp
 ./scripts/dev-tunnel.sh reload
 ```
 
-这个命令会保持 `cloudflared` 仍然连在同一个本地端口上，同时 supervisor 先拉起新的 MCP 服务、确认 ready，再让旧进程进入 drain。调试代码时，推荐优先用它而不是直接把整条 tunnel 会话杀掉。
+这个命令会保持 `ngrok` 仍然连在同一个本地端口上，同时 supervisor 先拉起新的 MCP 服务、确认 ready，再让旧进程进入 drain。调试代码时，推荐优先用它而不是直接把整条 tunnel 会话杀掉。
 
 ### macOS 持久化 launchd 安装
 
@@ -272,30 +271,27 @@ http://127.0.0.1:8766/mcp
 - 依赖 / `.venv` / env 变更：`./scripts/launchd-restart.sh mcp`
 - tunnel 配置变更：`./scripts/launchd-restart.sh cloudflared`
 
-### 用 cloudflared 暴露服务
+### 用 ngrok 暴露服务
 
-#### Quick tunnel
-
-```bash
-cloudflared tunnel --url http://127.0.0.1:8766
-```
-
-使用生成的 HTTPS 地址，并在后面补 `/mcp`。
-
-#### Named tunnel
-
-把 [`cloudflared-example.yml`](./cloudflared-example.yml) 复制成 `cloudflared.local.yml`，填入你的真实值，然后运行：
+先安装并登录 `ngrok`，然后运行：
 
 ```bash
-cp cloudflared-example.yml cloudflared.local.yml
 ./scripts/dev-tunnel.sh
 ```
 
-或者手动运行 cloudflared：
+或者手动运行：
 
 ```bash
-cloudflared tunnel --config ./cloudflared-example.yml run <your-tunnel-name>
+ngrok http http://127.0.0.1:8766
 ```
+
+如果你有保留域名，可以在 `.env` 里设置：
+
+```bash
+NOTION_LOCAL_OPS_NGROK_DOMAIN=your-reserved-domain.ngrok.app
+```
+
+使用生成的 HTTPS 地址，并在后面补 `/mcp`。
 
 ## 环境变量
 
@@ -306,8 +302,8 @@ cloudflared tunnel --config ./cloudflared-example.yml run <your-tunnel-name>
 | `NOTION_LOCAL_OPS_WORKSPACE_ROOT` | 是 | home directory |
 | `NOTION_LOCAL_OPS_STATE_DIR` | 否 | `~/.notion-local-ops-mcp` |
 | `NOTION_LOCAL_OPS_AUTH_TOKEN` | 否 | empty |
-| `NOTION_LOCAL_OPS_CLOUDFLARED_CONFIG` | 否 | empty |
-| `NOTION_LOCAL_OPS_TUNNEL_NAME` | 否 | empty |
+| `NOTION_LOCAL_OPS_NGROK_COMMAND` | 否 | `ngrok` |
+| `NOTION_LOCAL_OPS_NGROK_DOMAIN` | 否 | empty |
 | `NOTION_LOCAL_OPS_CODEX_COMMAND` | 否 | `codex` |
 | `NOTION_LOCAL_OPS_CLAUDE_COMMAND` | 否 | `claude` |
 | `NOTION_LOCAL_OPS_COMMAND_TIMEOUT` | 否 | `120` |

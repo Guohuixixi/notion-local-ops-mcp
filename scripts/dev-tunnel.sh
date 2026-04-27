@@ -11,7 +11,7 @@ SERVER_LOG=""
 usage() {
   cat <<'EOF'
 Usage:
-  ./scripts/dev-tunnel.sh            # start supervisor + local MCP server + cloudflared tunnel
+  ./scripts/dev-tunnel.sh            # start supervisor + local MCP server + ngrok tunnel
   ./scripts/dev-tunnel.sh start      # same as above
   ./scripts/dev-tunnel.sh reload     # rolling-reload the local MCP server without dropping the tunnel
   ./scripts/dev-tunnel.sh status     # show supervisor / endpoint status
@@ -29,14 +29,10 @@ Optional:
 - NOTION_LOCAL_OPS_HOST (defaults to 127.0.0.1)
 - NOTION_LOCAL_OPS_PORT (defaults to 8766)
 - NOTION_LOCAL_OPS_STATE_DIR (defaults to ~/.notion-local-ops-mcp)
-- NOTION_LOCAL_OPS_CLOUDFLARED_CONFIG (named tunnel config path)
-- NOTION_LOCAL_OPS_TUNNEL_NAME (optional override for cloudflared tunnel run)
+- NOTION_LOCAL_OPS_NGROK_COMMAND (defaults to ngrok)
+- NOTION_LOCAL_OPS_NGROK_DOMAIN (optional reserved ngrok domain)
 - NOTION_LOCAL_OPS_DEBUG_MCP_LOGGING (set to 1/true/on to log MCP methods/tools)
 - NOTION_LOCAL_OPS_GRACEFUL_SHUTDOWN_SECONDS (drain time during rolling reload; default 30)
-
-If ./cloudflared.local.yml or ./cloudflared.local.yaml exists, this script
-uses that named tunnel config automatically. Otherwise it falls back to a
-cloudflared quick tunnel.
 EOF
 }
 
@@ -66,35 +62,6 @@ load_env_file() {
     source "${ROOT_DIR}/.env"
     set +a
   fi
-}
-
-resolve_path() {
-  local value="$1"
-  if [[ "${value}" = /* ]]; then
-    printf '%s\n' "${value}"
-    return 0
-  fi
-  printf '%s\n' "${ROOT_DIR}/${value}"
-}
-
-pick_cloudflared_config() {
-  local candidate
-
-  if [[ -n "${NOTION_LOCAL_OPS_CLOUDFLARED_CONFIG:-}" ]]; then
-    resolve_path "${NOTION_LOCAL_OPS_CLOUDFLARED_CONFIG}"
-    return 0
-  fi
-
-  for candidate in \
-    "${ROOT_DIR}/cloudflared.local.yml" \
-    "${ROOT_DIR}/cloudflared.local.yaml"; do
-    if [[ -f "${candidate}" ]]; then
-      printf '%s\n' "${candidate}"
-      return 0
-    fi
-  done
-
-  return 1
 }
 
 wait_for_server() {
@@ -195,8 +162,8 @@ OVERRIDE_PORT="${NOTION_LOCAL_OPS_PORT:-}"
 OVERRIDE_WORKSPACE_ROOT="${NOTION_LOCAL_OPS_WORKSPACE_ROOT:-}"
 OVERRIDE_STATE_DIR="${NOTION_LOCAL_OPS_STATE_DIR:-}"
 OVERRIDE_AUTH_TOKEN="${NOTION_LOCAL_OPS_AUTH_TOKEN:-}"
-OVERRIDE_CLOUDFLARED_CONFIG="${NOTION_LOCAL_OPS_CLOUDFLARED_CONFIG:-}"
-OVERRIDE_TUNNEL_NAME="${NOTION_LOCAL_OPS_TUNNEL_NAME:-}"
+OVERRIDE_NGROK_COMMAND="${NOTION_LOCAL_OPS_NGROK_COMMAND:-}"
+OVERRIDE_NGROK_DOMAIN="${NOTION_LOCAL_OPS_NGROK_DOMAIN:-}"
 OVERRIDE_CODEX_COMMAND="${NOTION_LOCAL_OPS_CODEX_COMMAND:-}"
 OVERRIDE_CLAUDE_COMMAND="${NOTION_LOCAL_OPS_CLAUDE_COMMAND:-}"
 OVERRIDE_COMMAND_TIMEOUT="${NOTION_LOCAL_OPS_COMMAND_TIMEOUT:-}"
@@ -215,12 +182,12 @@ if [[ -n "${OVERRIDE_AUTH_TOKEN}" ]]; then
   export NOTION_LOCAL_OPS_AUTH_TOKEN="${OVERRIDE_AUTH_TOKEN}"
 fi
 
-if [[ -n "${OVERRIDE_CLOUDFLARED_CONFIG}" ]]; then
-  export NOTION_LOCAL_OPS_CLOUDFLARED_CONFIG="${OVERRIDE_CLOUDFLARED_CONFIG}"
+if [[ -n "${OVERRIDE_NGROK_COMMAND}" ]]; then
+  export NOTION_LOCAL_OPS_NGROK_COMMAND="${OVERRIDE_NGROK_COMMAND}"
 fi
 
-if [[ -n "${OVERRIDE_TUNNEL_NAME}" ]]; then
-  export NOTION_LOCAL_OPS_TUNNEL_NAME="${OVERRIDE_TUNNEL_NAME}"
+if [[ -n "${OVERRIDE_NGROK_DOMAIN}" ]]; then
+  export NOTION_LOCAL_OPS_NGROK_DOMAIN="${OVERRIDE_NGROK_DOMAIN}"
 fi
 
 if [[ -n "${OVERRIDE_CODEX_COMMAND}" ]]; then
@@ -270,7 +237,8 @@ esac
 
 trap cleanup EXIT INT TERM
 
-require_command cloudflared
+NGROK_COMMAND="${NOTION_LOCAL_OPS_NGROK_COMMAND:-ngrok}"
+require_command "${NGROK_COMMAND}"
 if [[ ! -d "${ROOT_DIR}/.venv" ]]; then
   "${PYTHON_BIN}" -m venv "${ROOT_DIR}/.venv"
 fi
@@ -327,22 +295,11 @@ echo "Supervisor pid: ${SUPERVISOR_PID}"
 echo "Supervisor pid file: ${SUPERVISOR_PID_FILE}"
 echo "Server log: ${SERVER_LOG}"
 echo "Rolling reload command: ./scripts/dev-tunnel.sh reload"
+echo "Starting ngrok tunnel. Press Ctrl+C to stop both processes."
 
-if CLOUDFLARED_CONFIG="$(pick_cloudflared_config)"; then
-  if [[ ! -f "${CLOUDFLARED_CONFIG}" ]]; then
-    echo "cloudflared config not found: ${CLOUDFLARED_CONFIG}" >&2
-    exit 1
-  fi
-
-  echo "Starting named cloudflared tunnel. Press Ctrl+C to stop both processes."
-  echo "cloudflared config: ${CLOUDFLARED_CONFIG}"
-
-  if [[ -n "${NOTION_LOCAL_OPS_TUNNEL_NAME:-}" ]]; then
-    cloudflared tunnel --config "${CLOUDFLARED_CONFIG}" run "${NOTION_LOCAL_OPS_TUNNEL_NAME}"
-  else
-    cloudflared tunnel --config "${CLOUDFLARED_CONFIG}" run
-  fi
-else
-  echo "Starting cloudflared quick tunnel. Press Ctrl+C to stop both processes."
-  cloudflared tunnel --url "${SERVER_URL}"
+if [[ -n "${NOTION_LOCAL_OPS_NGROK_DOMAIN:-}" ]]; then
+  echo "ngrok domain: ${NOTION_LOCAL_OPS_NGROK_DOMAIN}"
+  exec "${NGROK_COMMAND}" http --domain="${NOTION_LOCAL_OPS_NGROK_DOMAIN}" "${SERVER_URL}"
 fi
+
+exec "${NGROK_COMMAND}" http "${SERVER_URL}"
